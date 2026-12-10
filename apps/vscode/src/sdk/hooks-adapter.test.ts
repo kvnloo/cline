@@ -95,3 +95,80 @@ describe("hooks-adapter task id threading", () => {
 		expect(mocks.create).toHaveBeenCalledWith("PreToolUse", "run-1", "read_file")
 	})
 })
+
+describe("hooks-adapter cancellation reason", () => {
+	const emitted: Array<{ say?: string; text?: string }> = []
+	const emit = (message: { say?: string; text?: string }) => emitted.push(message)
+
+	beforeEach(() => {
+		emitted.length = 0
+		mocks.create.mockReset()
+	})
+
+	function lastStatus() {
+		const last = emitted.at(-1)
+		return JSON.parse(last?.text ?? "{}")
+	}
+
+	function cancellingRunner(output: { errorMessage?: string; contextModification?: string }) {
+		const runner = { isNoOp: false, run: vi.fn(async () => ({ cancel: true, ...output })) }
+		mocks.create.mockResolvedValue(runner)
+	}
+
+	it("carries errorMessage on the cancelled TaskStart status", async () => {
+		cancellingRunner({ errorMessage: "  blocked by task guard " })
+		const result = await buildAgentHooks(stateManager, emit as never).beforeRun?.({ snapshot } as never)
+
+		expect(result).toEqual({ stop: true, reason: "blocked by task guard" })
+		expect(lastStatus()).toMatchObject({ hookName: "TaskStart", status: "cancelled", reason: "blocked by task guard" })
+	})
+
+	it("carries errorMessage on the cancelled UserPromptSubmit status", async () => {
+		mocks.create.mockImplementation(async (name: string) =>
+			name === "TaskStart"
+				? { isNoOp: false, run: vi.fn(async () => ({ cancel: false })) }
+				: { isNoOp: false, run: vi.fn(async () => ({ cancel: true, errorMessage: "prompt blocked" })) },
+		)
+		await buildAgentHooks(stateManager, emit as never).beforeRun?.({ snapshot } as never)
+
+		expect(lastStatus()).toMatchObject({ hookName: "UserPromptSubmit", status: "cancelled", reason: "prompt blocked" })
+	})
+
+	it("carries errorMessage on the cancelled PreToolUse status", async () => {
+		cancellingRunner({ errorMessage: "tool denied" })
+		const result = await buildAgentHooks(stateManager, emit as never).beforeTool?.({
+			toolCall: { toolName: "write_file" },
+			input: {},
+			snapshot,
+		} as never)
+
+		expect(result).toEqual({ stop: true, reason: "tool denied" })
+		expect(lastStatus()).toMatchObject({
+			hookName: "PreToolUse",
+			toolName: "write_file",
+			status: "cancelled",
+			reason: "tool denied",
+		})
+	})
+
+	it("falls back to contextModification and omits reason when not cancelled", async () => {
+		cancellingRunner({ errorMessage: " ", contextModification: "because policy" })
+		await buildAgentHooks(stateManager, emit as never).beforeTool?.({
+			toolCall: { toolName: "x" },
+			input: {},
+			snapshot,
+		} as never)
+		expect(lastStatus().reason).toBe("because policy")
+
+		mocks.create.mockResolvedValue({
+			isNoOp: false,
+			run: vi.fn(async () => ({ cancel: false, errorMessage: "ignored" })),
+		})
+		await buildAgentHooks(stateManager, emit as never).beforeTool?.({
+			toolCall: { toolName: "x" },
+			input: {},
+			snapshot,
+		} as never)
+		expect(lastStatus()).toEqual({ hookName: "PreToolUse", toolName: "x", status: "completed" })
+	})
+})

@@ -38,20 +38,28 @@ function toStringRecord(input: unknown): Record<string, string> {
 	return result
 }
 
-function mapStopControl(hookOutput: {
+type HookOutput = {
 	cancel?: boolean
 	errorMessage?: string
 	contextModification?: string
-}): AgentStopControl | undefined {
+}
+
+// A cancelling hook's contextModification is never injected as context;
+// it serves as the fallback explanation when no errorMessage was given.
+function cancelReason(hookOutput: HookOutput): string | undefined {
 	if (!hookOutput.cancel) {
 		return undefined
 	}
-	// A cancelling hook's contextModification is never injected as context;
-	// it serves as the fallback explanation when no errorMessage was given.
-	const reason = hookOutput.errorMessage?.trim() || hookOutput.contextModification?.trim() || undefined
+	return hookOutput.errorMessage?.trim() || hookOutput.contextModification?.trim() || undefined
+}
+
+function mapStopControl(hookOutput: HookOutput): AgentStopControl | undefined {
+	if (!hookOutput.cancel) {
+		return undefined
+	}
 	return {
 		stop: true,
-		reason,
+		reason: cancelReason(hookOutput),
 	}
 }
 
@@ -61,11 +69,7 @@ function mapStopControl(hookOutput: {
  * contextModification is returned for injection as a <hook_context> block.
  * HookFactory already truncates contextModification at 50KB.
  */
-function mapStopOrContextResult(hookOutput: {
-	cancel?: boolean
-	errorMessage?: string
-	contextModification?: string
-}): AgentRunStartResult | undefined {
+function mapStopOrContextResult(hookOutput: HookOutput): AgentRunStartResult | undefined {
 	const stopControl = mapStopControl(hookOutput)
 	if (stopControl) {
 		return stopControl
@@ -102,6 +106,7 @@ function buildHookStatusMessage(opts: {
 	hookName: string
 	status: "running" | "completed" | "failed" | "cancelled"
 	toolName?: string
+	reason?: string
 	ts?: number
 }): ClineMessage {
 	return {
@@ -112,6 +117,7 @@ function buildHookStatusMessage(opts: {
 			hookName: opts.hookName,
 			...(opts.toolName && { toolName: opts.toolName }),
 			status: opts.status,
+			...(opts.reason && { reason: opts.reason }),
 		}),
 		partial: false,
 	}
@@ -178,6 +184,7 @@ export function buildAgentHooks(
 						hookName: "PreToolUse",
 						toolName,
 						status: result.cancel ? "cancelled" : "completed",
+						reason: cancelReason(result),
 						ts: runningTs,
 					}),
 				)
@@ -233,6 +240,7 @@ export function buildAgentHooks(
 						hookName: "PostToolUse",
 						toolName,
 						status: result.cancel ? "cancelled" : "completed",
+						reason: cancelReason(result),
 						ts: runningTs,
 					}),
 				)
@@ -355,6 +363,7 @@ async function runTaskStart(
 			buildHookStatusMessage({
 				hookName: "TaskStart",
 				status: result.cancel ? "cancelled" : "completed",
+				reason: cancelReason(result),
 				ts: runningTs,
 			}),
 		)
@@ -401,6 +410,7 @@ async function runUserPromptSubmit(
 			buildHookStatusMessage({
 				hookName: "UserPromptSubmit",
 				status: result.cancel ? "cancelled" : "completed",
+				reason: cancelReason(result),
 				ts: runningTs,
 			}),
 		)

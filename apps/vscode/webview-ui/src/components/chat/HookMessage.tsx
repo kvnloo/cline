@@ -51,6 +51,7 @@ interface HookMetadata {
 	status: string
 	exitCode?: number
 	hasJsonResponse?: boolean
+	reason?: string
 	pendingToolInfo?: {
 		tool: string
 		path?: string
@@ -147,7 +148,8 @@ const HookMessage = memo(({ message, CommandOutput }: HookMessageProps) => {
 					style={{
 						color: normalColor,
 						marginBottom: "-1.5px",
-					}}></span>
+					}}
+				/>
 				<span style={{ color: normalColor, fontWeight: "bold" }}>Hook:</span>
 				<span style={{ color: normalColor }}>{metadata.hookName}</span>
 				{metadata.toolName && (
@@ -248,6 +250,20 @@ const HookMessage = memo(({ message, CommandOutput }: HookMessageProps) => {
 						</button>
 					)}
 				</div>
+
+				{isCancelled && metadata.reason && (
+					<div
+						style={{
+							padding: "12px",
+							borderBottom: output.length > 0 ? "1px solid var(--vscode-editorGroup-border)" : "none",
+							fontSize: "13px",
+							color: "var(--vscode-descriptionForeground)",
+							whiteSpace: "pre-wrap",
+							overflowWrap: "anywhere",
+						}}>
+						{metadata.reason}
+					</div>
+				)}
 
 				{/* Show concise error message for specific error types */}
 				{isFailed && metadata.error && metadata.error.type === "timeout" && (
