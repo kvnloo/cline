@@ -54,6 +54,8 @@ export interface CoreModelConfig {
 export interface CoreRuntimeFeatures {
 	enableTools: boolean;
 	enableSpawnAgent: boolean;
+	/** Max nested spawn_agent depth below the root agent. Defaults to 3. */
+	maxSubAgentDepth?: number;
 	enableAgentTeams: boolean;
 	disableMcpSettingsTools?: boolean;
 	mcpApps?: boolean;

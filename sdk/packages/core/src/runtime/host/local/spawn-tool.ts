@@ -19,6 +19,9 @@ import {
 import type { CoreSessionConfig } from "../../../types/config";
 import type { ActiveSession } from "../../../types/session";
 
+/** Default cap on nested `spawn_agent` delegation below the root agent. */
+export const DEFAULT_MAX_SUBAGENT_DEPTH = 3;
+
 export type SubAgentStartTracker = Map<
 	string,
 	{ startedAt: number; rootSessionId: string }
@@ -123,7 +126,9 @@ export function createSessionSpawnTool(
 	config: CoreSessionConfig,
 	rootSessionId: string,
 	toolExecutors?: Partial<ToolExecutors>,
+	depth = 0,
 ): AgentTool {
+	const maxDepth = config.maxSubAgentDepth ?? DEFAULT_MAX_SUBAGENT_DEPTH;
 	const lifecycle = createSessionSubAgentLifecycleCallbacks(
 		deps,
 		config,
@@ -140,13 +145,19 @@ export function createSessionSpawnTool(
 			: [];
 		if (config.enableSpawnAgent) {
 			tools.push(
-				createSessionSpawnTool(deps, config, rootSessionId, toolExecutors),
+				createSessionSpawnTool(
+					deps,
+					config,
+					rootSessionId,
+					toolExecutors,
+					depth + 1,
+				),
 			);
 		}
 		return filterDisabledTools(tools);
 	};
 
-	return createSpawnAgentTool({
+	const spawnTool = createSpawnAgentTool({
 		configProvider: {
 			getRuntimeConfig: () =>
 				deps
@@ -185,4 +196,15 @@ export function createSessionSpawnTool(
 		createSubAgentTools,
 		...lifecycle,
 	}) as AgentTool;
+	if (depth < maxDepth) {
+		return spawnTool;
+	}
+	return {
+		...spawnTool,
+		execute: async () => {
+			throw new Error(
+				`spawn_agent depth limit reached (maxSubAgentDepth=${maxDepth}); do the task directly instead of delegating further.`,
+			);
+		},
+	};
 }
